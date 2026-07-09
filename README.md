@@ -1,36 +1,42 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Roomly — AI Room Redesign
 
-## Getting Started
+Upload a photo of your room, pick a style, and get a photorealistic AI redesign in ~10 seconds — keeping your walls, windows, and layout exactly where they are.
 
-First, run the development server:
+Built end-to-end in Cursor for the Cursor Hackathon.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+## What it does
+
+- **Editor** — upload a room photo, choose from 8 design styles (Modern, Scandinavian, Minimalist, Industrial, Japandi, Coastal, Bohemian, Luxury), tune change strength, and compare results with a before/after slider
+- **Async render pipeline** — photo uploads go straight to object storage via presigned URLs; renders run on Replicate (Flux Kontext Pro) and come back via webhook; the browser gets the result over Server-Sent Events. Nothing polls, nothing blocks
+- **Billing** — Stripe Checkout subscriptions ($19/$49/$99 tiers) and one-time credit packs, with a Customer Portal for self-serve management
+- **Credit ledger** — every credit movement is a transaction row keyed on the Stripe event ID, so replayed webhooks can never double-credit; render spends are deducted atomically with render creation
+- **Free tier** — watermarked renders, daily cap; HD downloads gated behind a plan
+
+## Architecture
+
+```
+browser ── presigned PUT ──> R2 (object storage)
+   │
+   ├─ POST /api/renders ──> create render row + atomic credit deduction
+   │                          └──> Replicate (Flux Kontext Pro)
+   │                                  └── webhook ──> watermark (sharp) ──> R2 ──> render DONE
+   └─ GET /api/renders/:id/stream (SSE) <────────────────────────────────────────────┘
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+AI inference sits behind a `RenderProvider` interface (`lib/render-provider/`), so swapping Replicate for fal.ai is a one-file change.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Stack
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Next.js (App Router) + TypeScript + Tailwind + shadcn/ui · PostgreSQL via Prisma · Clerk (auth) · Cloudflare R2 (S3-compatible storage) · Replicate (inference) · Stripe (billing) · sharp (watermarking)
 
-## Learn More
+## Running locally
 
-To learn more about Next.js, take a look at the following resources:
+```bash
+npm install
+npx prisma migrate dev
+npm run dev
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Requires a `.env` with database, Clerk, R2, Replicate, and Stripe keys (see `CLAUDE.md` for the full list). Render completion arrives via webhook, so local development needs a public tunnel (e.g. ngrok) with `APP_URL` and the Replicate/Stripe/Clerk webhook endpoints pointed at it.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Stripe runs in test mode — use card `4242 4242 4242 4242` to try the upgrade flow.
